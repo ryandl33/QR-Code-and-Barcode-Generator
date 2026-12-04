@@ -48,6 +48,49 @@ def clean_filename(name):
     return name + ".png"
 
 
+def parse_color(value, field_name):
+    """Turn a color like 'black', 'navy' or '#1a2b3c' into an (r, g, b) tuple."""
+    # imported here so the rest of this file still works without Pillow
+    from PIL import ImageColor
+
+    value = str(value).strip()
+    if value == "":
+        raise ValueError(f"Please choose a {field_name.lower()}.")
+    try:
+        return ImageColor.getrgb(value)[:3]
+    except ValueError:
+        raise ValueError(f"'{value}' isn't a color I recognize for {field_name.lower()}. Try a name like 'navy' or a code like '#1a2b3c'.")
+
+
+def _luminance(rgb):
+    # relative luminance formula from the WCAG accessibility guidelines
+    channels = []
+    for c in rgb:
+        c = c / 255
+        channels.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    r, g, b = channels
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(color1, color2):
+    """How different two colors look, from 1 (identical) to 21 (black vs white)."""
+    lighter, darker = sorted((_luminance(color1), _luminance(color2)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+MIN_CONTRAST = 3.0  # below this, phones had trouble reading codes in testing
+
+
+def check_contrast(foreground, background):
+    """Raise ValueError if the two colors are too similar to scan reliably."""
+    ratio = contrast_ratio(foreground, background)
+    if ratio < MIN_CONTRAST:
+        raise ValueError(
+            f"Those colors are too similar to scan reliably (contrast {ratio:.1f}, need at least {MIN_CONTRAST}). "
+            "Use a dark foreground on a light background."
+        )
+
+
 def build_output_path(folder, name):
     """Combine the save folder and file name into a full path, checking both."""
     folder = folder.strip()

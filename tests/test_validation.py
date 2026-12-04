@@ -75,3 +75,41 @@ def test_build_output_path_needs_folder():
 def test_build_output_path_folder_must_exist(tmp_path):
     with pytest.raises(ValueError):
         build_output_path(str(tmp_path / "not_a_folder"), "test")
+
+
+# ---------- colors (branch 2) ----------
+
+from validation import parse_color, contrast_ratio, check_contrast
+
+
+@pytest.mark.parametrize("text, rgb", [
+    ("black", (0, 0, 0)),
+    ("white", (255, 255, 255)),
+    ("#ff0000", (255, 0, 0)),
+    ("  navy ", (0, 0, 128)),
+])
+def test_parse_color(text, rgb):
+    assert parse_color(text, "Foreground color") == rgb
+
+
+@pytest.mark.parametrize("bad", ["", "notacolor", "#12"])
+def test_parse_color_rejects_bad(bad):
+    with pytest.raises(ValueError):
+        parse_color(bad, "Foreground color")
+
+
+def test_contrast_black_white_is_max():
+    assert round(contrast_ratio((0, 0, 0), (255, 255, 255))) == 21
+
+
+def test_contrast_same_color_is_min():
+    assert contrast_ratio((120, 40, 200), (120, 40, 200)) == pytest.approx(1)
+
+
+def test_check_contrast_allows_dark_on_light():
+    check_contrast((0, 0, 128), (255, 255, 224))  # navy on light yellow, no error
+
+
+def test_check_contrast_rejects_similar_colors():
+    with pytest.raises(ValueError):
+        check_contrast((200, 200, 200), (255, 255, 255))  # light gray on white

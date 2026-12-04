@@ -100,3 +100,106 @@ def test_saved_qr_can_be_reopened(tmp_path):
 
     with Image.open(path) as img:
         assert img.format == "PNG"
+
+
+# ---------- customization (branch 2) ----------
+
+from PIL import Image
+
+
+def test_qr_uses_chosen_colors():
+    img = generators.make_qr_image("hello", foreground="navy", background="#ffffe0")
+    # (0, 0) is in the border, so it's background
+    assert img.getpixel((0, 0)) == (255, 255, 224)
+    # the top-left finder square starts right after the border
+    corner = generators.DEFAULT_BORDER * generators.DEFAULT_BOX_SIZE
+    assert img.getpixel((corner, corner)) == (0, 0, 128)
+
+
+def test_qr_rejects_low_contrast():
+    with pytest.raises(ValueError):
+        generators.make_qr_image("hello", foreground="lightgray", background="white")
+
+
+def test_qr_rejects_bad_color_name():
+    with pytest.raises(ValueError):
+        generators.make_qr_image("hello", foreground="blurple")
+
+
+def test_higher_error_correction_needs_bigger_code():
+    text = "x" * 60
+    low = generators.make_qr_image(text, error_correction="L")
+    high = generators.make_qr_image(text, error_correction="H")
+    assert high.size[0] > low.size[0]
+
+
+def test_bad_error_correction_level():
+    with pytest.raises(ValueError):
+        generators.make_qr_image("hello", error_correction="Z")
+
+
+def make_test_logo(tmp_path, color=(255, 0, 0)):
+    path = tmp_path / "logo.png"
+    Image.new("RGB", (100, 100), color).save(path)
+    return str(path)
+
+
+def test_logo_is_in_the_centre(tmp_path):
+    logo = make_test_logo(tmp_path)
+    img = generators.make_qr_image("https://github.com", logo_path=logo)
+    centre = (img.width // 2, img.height // 2)
+    assert img.getpixel(centre) == (255, 0, 0)
+
+
+def test_logo_forces_level_h(tmp_path):
+    logo = make_test_logo(tmp_path)
+    text = "https://github.com/ryandl33/QR-Code-and-Barcode-Generator"
+    with_logo = generators.make_qr_image(text, error_correction="L", logo_path=logo)
+    level_h = generators.make_qr_image(text, error_correction="H")
+    assert with_logo.size == level_h.size
+
+
+def test_logo_is_not_too_big(tmp_path):
+    logo = make_test_logo(tmp_path)
+    img = generators.make_qr_image("hello", logo_path=logo)
+    # count red pixels: logo should cover well under 10% of the image
+    red = sum(1 for p in img.getdata() if p == (255, 0, 0))
+    assert red < 0.10 * img.width * img.height
+
+
+def test_bad_logo_file(tmp_path):
+    not_an_image = tmp_path / "notes.txt"
+    not_an_image.write_text("hello")
+    with pytest.raises(ValueError):
+        generators.make_qr_image("hello", logo_path=str(not_an_image))
+
+
+def test_barcode_uses_chosen_colors():
+    img = generators.make_barcode_image("ITEM-441", foreground="darkgreen", background="#ffffe0")
+    assert img.getpixel((0, 0)) == (255, 255, 224)
+    colors = set(img.getdata())
+    assert (0, 100, 0) in colors  # darkgreen
+
+
+def test_barcode_rejects_low_contrast():
+    with pytest.raises(ValueError):
+        generators.make_barcode_image("ITEM-441", foreground="yellow", background="white")
+
+
+# ---------- barcode label fix (found while testing branch 2) ----------
+
+@pytest.mark.parametrize("width, size", [(1, 5), (2, 10), (3, 10), (5, 10)])
+def test_barcode_font_size_scales_with_width(width, size):
+    assert generators.barcode_font_size(width) == size
+
+
+@pytest.mark.parametrize("width", [1, 2, 3])
+def test_barcode_label_not_cut_off(width):
+    # if the label were too wide it would run into the left/right edges,
+    # so the edge columns would contain text-colored pixels
+    img = generators.make_barcode_image("hello world", bar_width=width, bar_height=50,
+                                        foreground="black", background="white")
+    w, h = img.size
+    left_edge = [img.getpixel((0, y)) for y in range(h)]
+    right_edge = [img.getpixel((w - 1, y)) for y in range(h)]
+    assert all(p == (255, 255, 255) for p in left_edge + right_edge)
