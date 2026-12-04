@@ -184,3 +184,22 @@ def test_barcode_uses_chosen_colors():
 def test_barcode_rejects_low_contrast():
     with pytest.raises(ValueError):
         generators.make_barcode_image("ITEM-441", foreground="yellow", background="white")
+
+
+# ---------- barcode label fix (found while testing branch 2) ----------
+
+@pytest.mark.parametrize("width, size", [(1, 5), (2, 10), (3, 10), (5, 10)])
+def test_barcode_font_size_scales_with_width(width, size):
+    assert generators.barcode_font_size(width) == size
+
+
+@pytest.mark.parametrize("width", [1, 2, 3])
+def test_barcode_label_not_cut_off(width):
+    # if the label were too wide it would run into the left/right edges,
+    # so the edge columns would contain text-colored pixels
+    img = generators.make_barcode_image("hello world", bar_width=width, bar_height=50,
+                                        foreground="black", background="white")
+    w, h = img.size
+    left_edge = [img.getpixel((0, y)) for y in range(h)]
+    right_edge = [img.getpixel((w - 1, y)) for y in range(h)]
+    assert all(p == (255, 255, 255) for p in left_edge + right_edge)

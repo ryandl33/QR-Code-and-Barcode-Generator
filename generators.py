@@ -115,6 +115,17 @@ def add_logo(qr_img, logo_path, background=(255, 255, 255)):
     return result
 
 
+def barcode_font_size(bar_width):
+    """Font size for the text under a barcode.
+
+    The library's default (10) is about as wide per character as the bars
+    at width 2. At width 1 the bars are half as wide but the text wasn't,
+    so the label got cut off at the edges. Scaling the font with the bar
+    width keeps the text inside the image.
+    """
+    return min(10, 5 * bar_width)
+
+
 def make_barcode_image(data, bar_width=DEFAULT_BAR_WIDTH, bar_height=DEFAULT_BAR_HEIGHT,
                        foreground=DEFAULT_FOREGROUND, background=DEFAULT_BACKGROUND):
     """Make a Code128 barcode image.
@@ -137,6 +148,7 @@ def make_barcode_image(data, bar_width=DEFAULT_BAR_WIDTH, bar_height=DEFAULT_BAR
     options = {
         "module_width": bar_width / 10,
         "module_height": bar_height,
+        "font_size": barcode_font_size(bar_width),
         "foreground": "#%02x%02x%02x" % fg,
         "background": "#%02x%02x%02x" % bg,
     }
