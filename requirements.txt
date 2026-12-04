@@ -1,0 +1,4 @@
+qrcode[pil]>=7.4
+python-barcode>=0.15
+Pillow>=9.0
+pytest>=7.0
