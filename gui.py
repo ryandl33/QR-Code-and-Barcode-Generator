@@ -2,15 +2,18 @@
 in validation.py, then calls generators.py to make and save the image.
 
 Layout: the form is on the left and a live preview is on the right. The
-size options change depending on whether QR Code or Barcode is selected.
+size options change depending on whether QR Code or Barcode is selected,
+and for QR codes the input fields change with the QR content type
+(Wi-Fi, contact, event...), using the field lists in payloads.py.
 """
 import os
-from tkinter import (Tk, Frame, Label, Entry, Button, OptionMenu, StringVar, END,
-                     messagebox, filedialog, colorchooser)
+from tkinter import (Tk, Frame, Label, Entry, Button, OptionMenu, Checkbutton, StringVar,
+                     BooleanVar, END, messagebox, filedialog, colorchooser)
 
 from PIL import ImageTk
 
 import generators
+import payloads
 from validation import parse_int, build_output_path
 
 BG = "DarkTurquoise"
@@ -26,13 +29,14 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("QR Code and Barcode Generator")
-        root.geometry("1150x820")
+        root.geometry("1150x900")
         root.config(bg=BG)
 
         # The original started with no type selected, so clicking
         # Generate before choosing one did nothing at all.
         self.code_type = StringVar(value="QR Code")
         self.error_correction = StringVar(value=generators.DEFAULT_ERROR_CORRECTION)
+        self.content_type = StringVar(value="Text")
 
         self.preview_photo = None   # tkinter needs us to keep a reference to the image
         self.preview_job = None     # the pending after() call, so we can cancel it
@@ -40,6 +44,7 @@ class App:
         self.build_widgets()
         self.code_type.trace_add("write", lambda *args: self.on_type_change())
         self.error_correction.trace_add("write", lambda *args: self.schedule_preview())
+        self.content_type.trace_add("write", lambda *args: self.on_type_change())
         self.on_type_change()
 
     # ---------- layout ----------
@@ -87,7 +92,26 @@ class App:
         type_menu.config(font=("FiraMono", 12), width=10)
         type_menu.pack(side="right")
 
-        self.text = self.add_field(form, "Enter the text/URL:")
+        # What gets encoded. Children are swapped in and out by show_data_fields().
+        self.data_area = Frame(form, bg=BG)
+        self.data_area.pack(fill="x")
+
+        self.content_row = Frame(self.data_area, bg=BG)
+        Label(self.content_row, text="QR content:", bg=BG, fg="azure", font=LABEL_FONT).pack(side="left")
+        content_menu = OptionMenu(self.content_row, self.content_type, *payloads.QR_TYPES.keys())
+        content_menu.config(font=("FiraMono", 12), width=10)
+        content_menu.pack(side="right")
+
+        self.text_frame = Frame(self.data_area, bg=BG)
+        self.text = self.add_field(self.text_frame, "Enter the text/URL:")
+
+        # one frame of fields per QR type, built from payloads.QR_TYPES
+        self.type_frames = {}
+        self.type_inputs = {}   # {type: {argument name: function that returns its value}}
+        self.type_resets = []   # functions that put every type field back to its default
+        for type_name, spec in payloads.QR_TYPES.items():
+            if spec["fields"]:
+                self.type_frames[type_name] = self.build_type_frame(type_name, spec["fields"])
 
         # QR-only and barcode-only options. Only one frame shows at a time.
         self.options_area = Frame(form, bg=BG)
@@ -172,7 +196,58 @@ class App:
                                     wraplength=PREVIEW_SIZE, justify="center")
         self.preview_status.pack(pady=8)
 
+    def build_type_frame(self, type_name, fields):
+        """Make the input fields for one QR type, two per row."""
+        frame = Frame(self.data_area, bg=BG)
+        frame.columnconfigure(0, weight=1, uniform="col")
+        frame.columnconfigure(1, weight=1, uniform="col")
+        inputs = {}
+
+        for i, (key, label, kind) in enumerate(fields):
+            cell = Frame(frame, bg=BG)
+            cell.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 10) if i % 2 == 0 else 0)
+
+            if kind == "entry":
+                entry = self.add_field(cell, label)
+                inputs[key] = entry.get
+                self.type_resets.append(lambda e=entry: e.delete(0, END))
+
+            elif kind == "check":
+                var = BooleanVar(value=False)
+                Checkbutton(cell, text=label, variable=var, bg=BG, fg="black", activebackground=BG,
+                            font=LABEL_FONT, command=self.schedule_preview).pack(anchor="w", pady=(30, 0))
+                inputs[key] = var.get
+                self.type_resets.append(lambda v=var: v.set(False))
+
+            else:  # a list of choices -> dropdown
+                Label(cell, text=label, bg=BG, fg="azure", font=LABEL_FONT).pack(anchor="w", pady=(8, 2))
+                var = StringVar(value=kind[0])
+                menu = OptionMenu(cell, var, *kind)
+                menu.config(font=("FiraMono", 12))
+                menu.pack(anchor="w")
+                var.trace_add("write", lambda *args: self.schedule_preview())
+                inputs[key] = var.get
+                self.type_resets.append(lambda v=var, d=kind[0]: v.set(d))
+
+        self.type_inputs[type_name] = inputs
+        return frame
+
+    def uses_text_box(self):
+        """True when the plain text box is what gets encoded."""
+        return self.code_type.get() == "Barcode" or self.content_type.get() == "Text"
+
+    def show_data_fields(self):
+        for child in self.data_area.winfo_children():
+            child.pack_forget()
+        if self.code_type.get() == "QR Code":
+            self.content_row.pack(fill="x", pady=4)
+        if self.uses_text_box():
+            self.text_frame.pack(fill="x")
+        else:
+            self.type_frames[self.content_type.get()].pack(fill="x")
+
     def on_type_change(self):
+        self.show_data_fields()
         if self.code_type.get() == "QR Code":
             self.barcode_options.pack_forget()
             self.qr_options.pack(fill="x")
@@ -183,14 +258,22 @@ class App:
 
     # ---------- building the image ----------
 
+    def get_qr_data(self):
+        """The text that goes inside the QR code, built from whichever fields are showing."""
+        qr_type = self.content_type.get()
+        if qr_type == "Text":
+            return self.text.get()
+        values = {key: get() for key, get in self.type_inputs[qr_type].items()}
+        return payloads.build_payload(qr_type, values)
+
     def build_image(self):
         """Read the form and return a Pillow image. Raises ValueError for bad input.
         Used by both the preview and the Generate button."""
-        data = self.text.get()
         fg = self.foreground.get()
         bg = self.background.get()
 
         if self.code_type.get() == "QR Code":
+            data = self.get_qr_data()
             version = parse_int(self.version.get(), "QR version", 1, 40, default=None)
             box_size = parse_int(self.box_size.get(), "Box size", 1, 50, default=generators.DEFAULT_BOX_SIZE)
             logo = self.logo.get().strip() or None
@@ -199,6 +282,7 @@ class App:
                                             error_correction=self.error_correction.get(),
                                             logo_path=logo)
         else:
+            data = self.text.get()
             bar_width = parse_int(self.bar_width.get(), "Bar width", 1, 5, default=generators.DEFAULT_BAR_WIDTH)
             bar_height = parse_int(self.bar_height.get(), "Bar height", 5, 50, default=generators.DEFAULT_BAR_HEIGHT)
             return generators.make_barcode_image(data, bar_width=bar_width, bar_height=bar_height,
@@ -215,7 +299,7 @@ class App:
 
     def update_preview(self):
         self.preview_job = None
-        if self.text.get().strip() == "":
+        if self.uses_text_box() and self.text.get().strip() == "":
             self.preview_label.config(image="")
             self.preview_status.config(text="Type some text to see a preview.")
             return
@@ -232,7 +316,18 @@ class App:
         image.thumbnail((PREVIEW_SIZE, PREVIEW_SIZE))
         self.preview_photo = ImageTk.PhotoImage(image)
         self.preview_label.config(image=self.preview_photo)
-        self.preview_status.config(text=f"Actual size: {full_w} x {full_h} px")
+        message = f"Actual size: {full_w} x {full_h} px"
+        if self.code_type.get() == "QR Code" and self.logo.get().strip():
+            message += "\nError correction locked to H because of the logo."
+        if self.code_type.get() == "Barcode":
+            message += "\nPreview is scaled down; scan the saved file, not the screen."
+        if not self.uses_text_box():
+            # show what is actually inside the code (handy for checking the format)
+            encoded = self.get_qr_data()
+            if len(encoded) > 120:
+                encoded = encoded[:117] + "..."
+            message += "\n\nEncodes:\n" + encoded
+        self.preview_status.config(text=message)
 
     # ---------- button actions ----------
 
@@ -272,6 +367,9 @@ class App:
             entry.delete(0, END)
             entry.insert(0, default)
         self.error_correction.set(generators.DEFAULT_ERROR_CORRECTION)
+        for reset in self.type_resets:
+            reset()
+        self.content_type.set("Text")
         self.schedule_preview()
 
     def generate_code(self):
@@ -279,7 +377,7 @@ class App:
             path = build_output_path(self.loc.get(), self.name.get())
             image = self.build_image()
 
-            # >>> your long-barcode warning from branch 1 goes here <<<
+            # Warn about long barcodes (found during testing in branch 1)
             if self.code_type.get() == "Barcode" and len(self.text.get()) > 20:
                 messagebox.showwarning("Long barcode", "Barcodes with more than about 20 characters can be hard to scan. A QR code works better for links.")
 
