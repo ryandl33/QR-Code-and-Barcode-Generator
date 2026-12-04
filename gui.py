@@ -119,6 +119,9 @@ class App:
                 bar_height = parse_int(self.bar_height.get(), "Bar height", 5, 50, default=generators.DEFAULT_BAR_HEIGHT)
                 image = generators.make_barcode_image(data, bar_width=bar_width, bar_height=bar_height)
 
+            if len(data) > 20:
+                messagebox.showwarning("Long barcode", "Barcodes with more than about 20 characters can be hard to scan. A QR code works better for links.")
+
             # The original overwrote existing files without asking
             if os.path.exists(path):
                 if not messagebox.askyesno("File already exists", f"{path}\nalready exists. Replace it?"):
