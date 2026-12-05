@@ -5,6 +5,8 @@ Layout: the form is on the left and a live preview is on the right. The
 size options change depending on whether QR Code or Barcode is selected,
 and for QR codes the input fields change with the QR content type
 (Wi-Fi, contact, event...), using the field lists in payloads.py.
+Scan Image reads codes from a picture (scanner.py) and Batch from CSV
+makes many codes at once (batch.py).
 """
 import os
 from tkinter import (Tk, Frame, Label, Entry, Button, OptionMenu, Checkbutton, StringVar,
@@ -12,8 +14,10 @@ from tkinter import (Tk, Frame, Label, Entry, Button, OptionMenu, Checkbutton, S
 
 from PIL import ImageTk
 
+import batch
 import generators
 import payloads
+import scanner
 from validation import parse_int, build_output_path
 
 BG = "DarkTurquoise"
@@ -29,7 +33,7 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("QR Code and Barcode Generator")
-        root.geometry("1150x900")
+        root.geometry("1150x950")
         root.config(bg=BG)
 
         # The original started with no type selected, so clicking
@@ -177,9 +181,14 @@ class App:
         self.name = self.add_field(form, "Enter the name of the file:")
 
         buttons = Frame(form, bg=BG)
-        buttons.pack(pady=20)
-        Button(buttons, text="Generate", font=BUTTON_FONT, width=12, command=self.generate_code).pack(side="left", padx=15)
-        Button(buttons, text="Clear All", font=BUTTON_FONT, width=12, command=self.clear_fields).pack(side="left", padx=15)
+        buttons.pack(pady=(20, 5))
+        Button(buttons, text="Generate", font=BUTTON_FONT, width=12, command=self.generate_code).pack(side="left", padx=10)
+        Button(buttons, text="Clear All", font=BUTTON_FONT, width=12, command=self.clear_fields).pack(side="left", padx=10)
+
+        extra_buttons = Frame(form, bg=BG)
+        extra_buttons.pack(pady=(5, 10))
+        Button(extra_buttons, text="Scan Image...", font=BUTTON_FONT, width=14, command=self.scan_image).pack(side="left", padx=10)
+        Button(extra_buttons, text="Batch from CSV...", font=BUTTON_FONT, width=16, command=self.batch_from_csv).pack(side="left", padx=10)
 
         # ----- right column: live preview -----
 
@@ -266,14 +275,24 @@ class App:
         values = {key: get() for key, get in self.type_inputs[qr_type].items()}
         return payloads.build_payload(qr_type, values)
 
+    def get_data(self):
+        """Whatever text the current form will encode."""
+        if self.code_type.get() == "QR Code":
+            return self.get_qr_data()
+        return self.text.get()
+
     def build_image(self):
         """Read the form and return a Pillow image. Raises ValueError for bad input.
         Used by both the preview and the Generate button."""
+        return self.make_image_for(self.code_type.get(), self.get_data())
+
+    def make_image_for(self, code_type, data):
+        """Make a code from `data` using the current size/color/logo settings.
+        Batch from CSV uses this too, so batch codes match single ones."""
         fg = self.foreground.get()
         bg = self.background.get()
 
-        if self.code_type.get() == "QR Code":
-            data = self.get_qr_data()
+        if code_type == "QR Code":
             version = parse_int(self.version.get(), "QR version", 1, 40, default=None)
             box_size = parse_int(self.box_size.get(), "Box size", 1, 50, default=generators.DEFAULT_BOX_SIZE)
             logo = self.logo.get().strip() or None
@@ -282,7 +301,6 @@ class App:
                                             error_correction=self.error_correction.get(),
                                             logo_path=logo)
         else:
-            data = self.text.get()
             bar_width = parse_int(self.bar_width.get(), "Bar width", 1, 5, default=generators.DEFAULT_BAR_WIDTH)
             bar_height = parse_int(self.bar_height.get(), "Bar height", 5, 50, default=generators.DEFAULT_BAR_HEIGHT)
             return generators.make_barcode_image(data, bar_width=bar_width, bar_height=bar_height,
@@ -330,6 +348,72 @@ class App:
         self.preview_status.config(text=message)
 
     # ---------- button actions ----------
+
+    def verify_note(self, image):
+        """Read the new code back and say whether it matches what we encoded."""
+        try:
+            ok = scanner.verify(image, self.get_data())
+        except Exception:
+            ok = False
+        if ok is None:
+            return ""  # zxing-cpp not installed, so we can't check
+        if ok:
+            return "\n\nVerified: the code reads back correctly."
+        return ("\n\nWarning: the app couldn't read this code back. It may still work on a phone, "
+                "but test it before using it. (Thin barcodes and low-contrast colors are the usual cause.)")
+
+    def scan_image(self):
+        if not scanner.is_available():
+            messagebox.showerror("Scanning not available", "Scanning needs the zxing-cpp package.\nRun: pip install zxing-cpp")
+            return
+        path = filedialog.askopenfilename(
+            title="Choose an image with a QR code or barcode",
+            filetypes=[("Images", "*.png *.jpg *.jpeg *.gif *.bmp"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            results = scanner.scan_file(path)
+        except ValueError as e:
+            messagebox.showerror("Couldn't scan", str(e))
+            return
+
+        if not results:
+            messagebox.showinfo("Scan result", "No QR code or barcode was found in that image.")
+            return
+        lines = [f"Found {len(results)} code(s):"]
+        for r in results:
+            text = r["text"] if len(r["text"]) <= 500 else r["text"][:497] + "..."
+            lines.append(f"\n[{r['format']}]\n{text}")
+        messagebox.showinfo("Scan result", "\n".join(lines))
+
+    def batch_from_csv(self):
+        csv_path = filedialog.askopenfilename(
+            title="Choose a CSV file (columns: filename, data, type)",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+        )
+        if not csv_path:
+            return
+        out_folder = filedialog.askdirectory(title="Choose a folder to save the codes in")
+        if not out_folder:
+            return
+        overwrite = messagebox.askyesno("Existing files", "If a file with the same name already exists, replace it?")
+
+        self.root.config(cursor="watch")
+        self.root.update()
+        try:
+            result = batch.generate_from_csv(csv_path, out_folder, self.make_image_for,
+                                             default_type=self.code_type.get(), overwrite=overwrite)
+        except ValueError as e:
+            messagebox.showerror("Batch failed", str(e))
+            return
+        finally:
+            self.root.config(cursor="")
+
+        if result.errors:
+            messagebox.showwarning("Batch finished with problems", result.summary())
+        else:
+            messagebox.showinfo("Batch finished", result.summary() + f"\nSaved in:\n{out_folder}")
 
     def pick_color(self, entry):
         rgb, hex_code = colorchooser.askcolor(color=entry.get() or None, title="Choose a color")
@@ -387,7 +471,7 @@ class App:
                     return
 
             generators.save_image(image, path)
-            messagebox.showinfo("Saved", f"{self.code_type.get()} saved to:\n{path}")
+            messagebox.showinfo("Saved", f"{self.code_type.get()} saved to:\n{path}" + self.verify_note(image))
 
         except ValueError as e:
             # our own messages from validation.py / generators.py
