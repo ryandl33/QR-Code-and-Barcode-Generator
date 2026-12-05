@@ -157,7 +157,7 @@ class App:
         left.pack(side="left", fill="x", expand=True, padx=(0, 10))
         right = Frame(bar_row, bg=BG)
         right.pack(side="left", fill="x", expand=True)
-        self.bar_width = self.add_field(left, "Bar width (1-5, default 2):")
+        self.bar_width = self.add_field(left, "Bar width px (2-6, default 3):")
         self.bar_height = self.add_field(right, "Bar height mm (5-50, default 15):")
 
         # colors apply to both code types
@@ -301,7 +301,8 @@ class App:
                                             error_correction=self.error_correction.get(),
                                             logo_path=logo)
         else:
-            bar_width = parse_int(self.bar_width.get(), "Bar width", 1, 5, default=generators.DEFAULT_BAR_WIDTH)
+            bar_width = parse_int(self.bar_width.get(), "Bar width", generators.MIN_BAR_WIDTH,
+                                  generators.MAX_BAR_WIDTH, default=generators.DEFAULT_BAR_WIDTH)
             bar_height = parse_int(self.bar_height.get(), "Bar height", 5, 50, default=generators.DEFAULT_BAR_HEIGHT)
             return generators.make_barcode_image(data, bar_width=bar_width, bar_height=bar_height,
                                                  foreground=fg, background=bg)
@@ -403,14 +404,15 @@ class App:
         self.root.update()
         try:
             result = batch.generate_from_csv(csv_path, out_folder, self.make_image_for,
-                                             default_type=self.code_type.get(), overwrite=overwrite)
+                                             default_type=self.code_type.get(), overwrite=overwrite,
+                                             verify=scanner.verify if scanner.is_available() else None)
         except ValueError as e:
             messagebox.showerror("Batch failed", str(e))
             return
         finally:
             self.root.config(cursor="")
 
-        if result.errors:
+        if result.errors or result.warnings:
             messagebox.showwarning("Batch finished with problems", result.summary())
         else:
             messagebox.showinfo("Batch finished", result.summary() + f"\nSaved in:\n{out_folder}")
