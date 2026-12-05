@@ -104,3 +104,36 @@ def test_summary_lists_errors():
     result.errors = [(3, "bad thing")]
     text = result.summary()
     assert "Made 1" in text and "line 3: bad thing" in text
+
+
+# ---------- warnings (found while testing branch 4) ----------
+
+def test_long_barcode_row_is_saved_with_warning(tmp_path, out_dir):
+    # the sample CSV's long row was made as a barcode and couldn't be scanned
+    csv_path = write_csv(tmp_path, "filename,data,type\nlong,This text is far too long for a barcode,barcode\nshort,ITEM-1,barcode\n")
+    result = batch.generate_from_csv(csv_path, out_dir, fake_make_image)
+    assert len(result.made) == 2
+    assert len(result.warnings) == 1 and result.warnings[0][0] == 2
+
+
+def test_long_text_is_fine_for_qr(tmp_path, out_dir):
+    csv_path = write_csv(tmp_path, "filename,data,type\nlong,This text is far too long for a barcode,qr\n")
+    result = batch.generate_from_csv(csv_path, out_dir, fake_make_image)
+    assert result.warnings == []
+
+
+def test_unreadable_codes_are_flagged(tmp_path, out_dir):
+    csv_path = write_csv(tmp_path, "filename,data\ngood,ok\nbad,fails\n")
+
+    def fake_verify(image, text):
+        return text != "fails"
+
+    result = batch.generate_from_csv(csv_path, out_dir, fake_make_image, verify=fake_verify)
+    assert len(result.made) == 2  # still saved
+    assert [line for line, msg in result.warnings] == [3]
+
+
+def test_summary_includes_warnings():
+    result = batch.BatchResult()
+    result.warnings = [(4, "long.png: too long")]
+    assert "warnings" in result.summary() and "line 4" in result.summary()

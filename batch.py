@@ -12,6 +12,8 @@ Example:
     website,https://github.com/ryandl33,qr
 
 One bad row doesn't stop the whole batch: it's skipped and reported.
+Rows that save fine but might not scan (long barcodes, or codes the
+scanner can't read back) are saved and listed as warnings.
 This file doesn't know how to draw codes. The GUI passes in a
 make_image(code_type, data) function that uses the current settings
 (colors, sizes, etc.), so batch codes look like single ones.
@@ -22,6 +24,7 @@ import os
 from validation import clean_filename
 
 MAX_ROWS = 500  # keeps the window from freezing on a huge file
+LONG_BARCODE = 20  # same limit as the warning in the GUI
 
 TYPE_NAMES = {
     "qr": "QR Code",
@@ -36,15 +39,18 @@ class BatchResult:
     def __init__(self):
         self.made = []      # paths of the files that were saved
         self.errors = []    # (CSV line number, message) for rows that were skipped
+        self.warnings = []  # (CSV line number, message) for rows saved but maybe hard to scan
 
-    def summary(self, max_errors=10):
+    def summary(self, max_lines=10):
         text = f"Made {len(self.made)} code(s)."
-        if self.errors:
-            text += f"\nSkipped {len(self.errors)} row(s):"
-            for line_no, message in self.errors[:max_errors]:
-                text += f"\n  line {line_no}: {message}"
-            if len(self.errors) > max_errors:
-                text += f"\n  ...and {len(self.errors) - max_errors} more"
+        for title, items in ((f"Skipped {len(self.errors)} row(s):", self.errors),
+                             (f"Saved with warnings ({len(self.warnings)}):", self.warnings)):
+            if items:
+                text += "\n\n" + title
+                for line_no, message in items[:max_lines]:
+                    text += f"\n  line {line_no}: {message}"
+                if len(items) > max_lines:
+                    text += f"\n  ...and {len(items) - max_lines} more"
         return text
 
 
@@ -79,8 +85,13 @@ def read_rows(csv_path):
     return rows
 
 
-def generate_from_csv(csv_path, output_folder, make_image, default_type="QR Code", overwrite=False):
-    """Make one image per CSV row and save it in output_folder."""
+def generate_from_csv(csv_path, output_folder, make_image, default_type="QR Code", overwrite=False,
+                      verify=None):
+    """Make one image per CSV row and save it in output_folder.
+
+    verify - optional verify(image, text) function (scanner.verify). If it
+             returns False the file is still saved, but listed as a warning.
+    """
     if not os.path.isdir(output_folder):
         raise ValueError(f"The folder '{output_folder}' doesn't exist.")
 
@@ -106,9 +117,16 @@ def generate_from_csv(csv_path, output_folder, make_image, default_type="QR Code
             if os.path.exists(path) and not overwrite:
                 raise ValueError(f"'{filename}' already exists in the output folder.")
 
-            image = make_image(code_type, row.get("data", ""))
+            data = row.get("data", "")
+            image = make_image(code_type, data)
             image.save(path, format="PNG")
             result.made.append(path)
+
+            if code_type == "Barcode" and len(data) > LONG_BARCODE:
+                result.warnings.append((line_no, f"{filename}: {len(data)} characters is long for a barcode; "
+                                                 "phones may not scan it. Consider a QR code."))
+            if verify is not None and verify(image, data) is False:
+                result.warnings.append((line_no, f"{filename}: the app couldn't read this code back. Test it before using it."))
 
         except ValueError as e:
             result.errors.append((line_no, str(e)))
