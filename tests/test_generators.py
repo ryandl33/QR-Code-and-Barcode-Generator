@@ -61,8 +61,8 @@ def test_barcode_makes_image():
 
 def test_barcode_bar_width_changes_width():
     # original bug: the size box did nothing for barcodes
-    thin = generators.make_barcode_image("ABC-123", bar_width=1)
-    thick = generators.make_barcode_image("ABC-123", bar_width=4)
+    thin = generators.make_barcode_image("ABC-123", bar_width=2)
+    thick = generators.make_barcode_image("ABC-123", bar_width=5)
     assert thick.size[0] > thin.size[0]
 
 
@@ -186,20 +186,61 @@ def test_barcode_rejects_low_contrast():
         generators.make_barcode_image("ITEM-441", foreground="yellow", background="white")
 
 
-# ---------- barcode label fix (found while testing branch 2) ----------
+# ---------- barcode drawing fixes (found while testing branches 2 and 4) ----------
 
-@pytest.mark.parametrize("width, size", [(1, 5), (2, 10), (3, 10), (5, 10)])
-def test_barcode_font_size_scales_with_width(width, size):
-    assert generators.barcode_font_size(width) == size
+def run_lengths(row):
+    """[(color, length), ...] for consecutive runs of the same color in a row of pixels."""
+    runs = []
+    for p in row:
+        if runs and runs[-1][0] == p:
+            runs[-1][1] += 1
+        else:
+            runs.append([p, 1])
+    return runs
 
 
-@pytest.mark.parametrize("width", [1, 2, 3])
-def test_barcode_label_not_cut_off(width):
-    # if the label were too wide it would run into the left/right edges,
-    # so the edge columns would contain text-colored pixels
-    img = generators.make_barcode_image("hello world", bar_width=width, bar_height=50,
-                                        foreground="black", background="white")
+def test_draw_barcode_bars_are_exact_pixel_widths():
+    # branch 4 bug: bars were 1.18 px wide and rounded randomly, so
+    # "hello world" scanned as "ceb$o*wo4)C"
+    bits = "1101001000011001100110"
+    for bar_px in (2, 3, 5):
+        img = generators.draw_barcode(bits, "test", bar_px, 100, (0, 0, 0), (255, 255, 255))
+        middle_of_bars = generators.QUIET_ZONE_BARS * bar_px // 2 + 50
+        row = [img.getpixel((x, middle_of_bars)) for x in range(img.width)]
+        inner_runs = run_lengths(row)[1:-1]  # skip the blank quiet zones at each end
+        assert all(length % bar_px == 0 for color, length in inner_runs)
+        dark_pixels = sum(length for color, length in inner_runs if color == (0, 0, 0))
+        assert dark_pixels == bits.count("1") * bar_px
+
+
+@pytest.mark.parametrize("label", ["hi", "hello world", "a much longer label than the bars are wide"])
+def test_draw_barcode_label_never_cut_off(label):
+    # branch 2 bug: the text ran past the edges of the image
+    # Code128 uses 11 bars per character plus start/check/stop symbols
+    bits = "10" * ((11 * (len(label) + 3)) // 2)
+    img = generators.draw_barcode(bits, label, 2, 100, (0, 0, 0), (255, 255, 255))
     w, h = img.size
-    left_edge = [img.getpixel((0, y)) for y in range(h)]
-    right_edge = [img.getpixel((w - 1, y)) for y in range(h)]
-    assert all(p == (255, 255, 255) for p in left_edge + right_edge)
+    edges = [img.getpixel((0, y)) for y in range(h)] + [img.getpixel((w - 1, y)) for y in range(h)]
+    assert all(p == (255, 255, 255) for p in edges)
+
+
+def test_draw_barcode_has_quiet_zone():
+    img = generators.draw_barcode("1", "x", 3, 100, (0, 0, 0), (255, 255, 255))
+    quiet = generators.QUIET_ZONE_BARS * 3
+    row = [img.getpixel((x, quiet // 2 + 50)) for x in range(img.width)]
+    assert row[:quiet] == [(255, 255, 255)] * quiet
+    assert row[quiet] == (0, 0, 0)
+
+
+@pytest.mark.parametrize("width", [1, 7])
+def test_barcode_bar_width_limits(width):
+    with pytest.raises(ValueError):
+        generators.make_barcode_image("ITEM-441", bar_width=width)
+
+
+@pytest.mark.parametrize("width", [2, 3, 6])
+def test_barcode_label_not_cut_off(width):
+    img = generators.make_barcode_image("hello world", bar_width=width, bar_height=50)
+    w, h = img.size
+    edges = [img.getpixel((0, y)) for y in range(h)] + [img.getpixel((w - 1, y)) for y in range(h)]
+    assert all(p == (255, 255, 255) for p in edges)

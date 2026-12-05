@@ -1,0 +1,9 @@
+filename,data,type
+item-001,ITEM-001,barcode
+item-002,ITEM-002,barcode
+item-003,ITEM-003,barcode
+repo-link,https://github.com/ryandl33/QR-Code-and-Barcode-Generator,qr
+unr-website,https://www.unr.edu,qr
+uses-app-setting,This row has no type so it uses whatever is selected in the app,
+bad-row,,qr
+item-001,DUPLICATE NAME,barcode
